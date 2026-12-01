@@ -2,7 +2,7 @@
 
 Time-series anomaly detection with three detectors, scored against anomalies that were injected on purpose.
 
-Live demo: LIVE_URL (free hosting: the first load after idle can take up to a minute)
+Live demo: https://anomalylens.onrender.com (free hosting: the first load after idle can take up to a minute)
 
 A project by Sandeep Sagar
 
