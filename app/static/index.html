@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnomalyLens</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main>
+<h1>Anomaly<span>Lens</span></h1>
+<p class="mut">Find unusual points in a time series. Three detectors, scored against anomalies that were injected on purpose, so you can see which one works and where it fails.</p>
+<div class="banner"><b>Demo data is synthetic.</b> The series are generated (trend, daily cycle, noise) with fictional names. Scores below describe these generated series only, not real systems.</div>
+
+<section class="card">
+<h2>Try a detector</h2>
+<div><canvas id="cv"></canvas></div>
+<div class="legend"><span><i class="dot" style="background:var(--red)"></i>flagged</span><span><i class="dot" style="border:2px solid var(--amb);width:12px;height:12px"></i>injected anomaly (truth)</span><span><i class="dot" style="background:#6b7396"></i>normal</span></div>
+<div class="stats" id="stats"></div>
+<div class="row">
+<div><label for="scen">Series</label><select id="scen"></select></div>
+<div><label for="meth">Detector</label><select id="meth"></select></div>
+</div>
+<label for="thr">Threshold: <b id="thrv"></b> <span class="small">(lower = flags more)</span></label>
+<input type="range" id="thr">
+<div class="btns"><button id="new">New random series</button><button class="ghost" id="reset">Reset threshold</button></div>
+<div class="err" id="err"></div>
+</section>
+
+<section class="card">
+<h2>Benchmark</h2>
+<p class="small mut" id="bnote"></p>
+<table id="bt"><thead><tr><th>Detector</th><th>Prec.</th><th>Recall</th><th>F1</th><th>Events found</th></tr></thead><tbody></tbody></table>
+<p class="small mut" style="margin-top:10px">Precision, recall and F1 are per point. "Events found" counts an injected anomaly as found if any flag lands within 2 points of it.</p>
+<div id="bsc"></div>
+</section>
+
+<section class="card">
+<h2>Use your own numbers</h2>
+<p class="small mut">Paste numbers separated by commas, spaces or new lines (at least 30). Nothing is stored. There are no labels here, so the page can only show what was flagged.</p>
+<textarea id="own" placeholder="12, 13, 12.5, 14, ..."></textarea>
+<label for="per">Cycle length in points (24 = hourly data with a daily cycle, 0 = none)</label>
+<input type="number" id="per" value="24" min="0" max="200">
+<div class="btns"><button id="runown">Detect</button></div>
+<div class="err" id="err2"></div>
+<div id="ownout" style="display:none;margin-top:12px"><canvas id="cv2"></canvas><div class="stats" id="stats2"></div></div>
+</section>
+
+<section class="card">
+<h2>How it works</h2>
+<p class="small"><b>Rolling z-score:</b> compares each point to the mean and spread of the previous 24 points. A daily cycle inflates that spread, so it misses most anomalies here.</p>
+<p class="small"><b>Seasonal residual:</b> subtracts the typical value for that hour of the cycle (median per phase) and removes slow drift, then scores the leftover with a robust z-score (median and MAD).</p>
+<p class="small"><b>Isolation Forest:</b> scikit-learn model run on the same residual plus its change from the previous point. Thresholds were chosen on separate tuning series (seeds 101 to 110), then scored on seeds 1 to 10.</p>
+</section>
+<footer>A project by Sandeep Sagar</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let cfg,series=null,seed=1;
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||"Request failed");return d}
+function draw(cv,vals,flags,labels){
+  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;
+  const c=cv.getContext("2d");c.scale(dpr,dpr);c.clearRect(0,0,w,h);
+  const mn=Math.min(...vals),mx=Math.max(...vals),pad=10,rng=(mx-mn)||1;
+  const X=i=>pad+i*(w-2*pad)/(vals.length-1),Y=v=>h-pad-(v-mn)/rng*(h-2*pad);
+  c.strokeStyle="#262c40";c.lineWidth=1;for(let g=1;g<4;g++){const y=g*h/4;c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke()}
+  c.strokeStyle="#6b7396";c.lineWidth=1.3;c.beginPath();vals.forEach((v,i)=>i?c.lineTo(X(i),Y(v)):c.moveTo(X(i),Y(v)));c.stroke();
+  if(labels){c.strokeStyle="#f5c451";c.lineWidth=1.6;labels.forEach((l,i)=>{if(l){c.beginPath();c.arc(X(i),Y(vals[i]),6,0,7);c.stroke()}})}
+  c.fillStyle="#ff5c6c";flags.forEach((f,i)=>{if(f){c.beginPath();c.arc(X(i),Y(vals[i]),3.2,0,7);c.fill()}});
+}
+function stat(l,v){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`}
+function pct(x){return (x*100).toFixed(0)+"%"}
+function showStats(el,out,s){
+  let h=stat("points flagged",out.n_flagged);
+  if(s&&s.labels){let tp=0,fp=0,fn=0;out.flags.forEach((f,i)=>{const l=s.labels[i];if(f&&l)tp++;else if(f)fp++;else if(l)fn++});
+    const p=tp+fp?tp/(tp+fp):0,r=tp+fn?tp/(tp+fn):0;
+    let found=0;s.events.forEach(e=>{for(let i=Math.max(0,e.start-2);i<Math.min(out.flags.length,e.start+e.length+2);i++){if(out.flags[i]){found++;break}}});
+    h+=stat("precision",pct(p))+stat("recall",pct(r))+stat("events found",found+" of "+s.events.length);
+  } else h+=stat("share of points",pct(out.n_flagged/out.flags.length));
+  el.innerHTML=h;
+}
+async function run(){
+  $("err").textContent="";
+  if(!series)return;
+  try{
+    const t=parseFloat($("thr").value);$("thrv").textContent=t;
+    const out=await j("/api/detect",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({values:series.values,method:$("meth").value,period:series.period,threshold:t})});
+    draw($("cv"),series.values,out.flags,series.labels);showStats($("stats"),out,series);
+  }catch(e){$("err").textContent=e.message}
+}
+function setThr(){const t=cfg.thresholds[$("meth").value];const r=$("thr");r.min=t.min;r.max=t.max;r.step=t.step;r.value=t.default;$("thrv").textContent=t.default}
+async function load(){series=await j(`/api/series?scenario=${$("scen").value}&seed=${seed}`);run()}
+$("scen").onchange=()=>{seed=1;load()};
+$("meth").onchange=()=>{setThr();run()};
+$("thr").oninput=run;
+$("reset").onclick=()=>{setThr();run()};
+$("new").onclick=()=>{seed=Math.floor(Math.random()*9000)+200;load()};
+$("runown").onclick=async()=>{
+  $("err2").textContent="";
+  try{
+    const p=await j("/api/parse",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({text:$("own").value})});
+    const per=parseInt($("per").value||"0",10);
+    const out=await j("/api/detect",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({values:p.values,method:$("meth").value,period:per,threshold:parseFloat($("thr").value)})});
+    $("ownout").style.display="block";draw($("cv2"),p.values,out.flags,null);showStats($("stats2"),out,null);
+  }catch(e){$("err2").textContent=e.message}
+};
+async function bench(){
+  const b=await j("/api/benchmark");
+  $("bnote").textContent=`${b.series_per_method} generated series per detector (3 series types x ${b.seeds} seeds), 6 injected events each. Detectors use default thresholds.`;
+  const tb=document.querySelector("#bt tbody");
+  tb.innerHTML=Object.values(b.methods).map(m=>`<tr><td>${m.name}</td><td>${m.precision.toFixed(2)}</td><td>${m.recall.toFixed(2)}</td><td>${m.f1.toFixed(2)}</td><td>${pct(m.event_recall)}</td></tr>`).join("");
+  const fa=Object.values(b.methods).map(m=>`${m.name}: ${m.false_alarm_events}`).join(" · ");
+  $("bsc").innerHTML=`<p class="small mut">False alarm runs (flags nowhere near an injected anomaly), total over all series: ${fa}.</p>`;
+}
+(async()=>{
+  cfg=await j("/api/config");
+  $("scen").innerHTML=Object.entries(cfg.scenarios).map(([k,v])=>`<option value="${k}">${v}</option>`).join("");
+  $("meth").innerHTML=Object.entries(cfg.methods).map(([k,v])=>`<option value="${k}"${k=="seasonal"?" selected":""}>${v}</option>`).join("");
+  setThr();await load();bench();
+  addEventListener("resize",run);
+})();
+</script></body></html>
