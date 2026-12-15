@@ -11,7 +11,7 @@ A project by Sandeep Sagar
   <img src="docs/mobile-benchmark.png" alt="AnomalyLens benchmark table" width="300">
 </p>
 
-## What it does
+## What it is
 
 - Generates fictional series (API latency, orders per hour, sensor temperature): trend + daily cycle + noise, then injects spikes, drops and short level shifts. The labels are exact, because the code placed them.
 - Runs one of three detectors, with a threshold slider, and draws flagged points on the series next to the true anomalies.
@@ -37,6 +37,8 @@ A project by Sandeep Sagar
 | Seasonal residual | 0.88 | 0.96 | 0.92 | 100% |
 | Isolation Forest | 0.73 | 0.94 | 0.82 | 100% |
 
+## Limits
+
 How to read this honestly:
 
 - Thresholds were picked by a grid search on separate tuning series (seeds 101 to 110, best F1), then scored on seeds 1 to 10. The benchmark seeds were not used to choose them.
@@ -45,7 +47,7 @@ How to read this honestly:
 - Seasonal residual and Isolation Forest share the same seasonal preprocessing, so the comparison between them is about the scoring step, not the whole pipeline.
 - "Events found" counts an injected anomaly as found if any flag lands within 2 points of it.
 
-## Run locally
+## How to run it
 
 ```bash
 pip install -r requirements.txt
